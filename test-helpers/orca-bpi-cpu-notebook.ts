@@ -99,11 +99,15 @@ export async function runOrcaBpiCpuNotebook(documentPath: string): Promise<Noteb
             process.platform === 'win32' ? 'Scripts' : 'bin',
             process.platform === 'win32' ? 'python.exe' : 'python'
         );
-        const runnerPath = path.resolve(__dirname, '..', 'scripts', 'run_orca_bpi_cpu.py');
-        const notebookPath = path.join(projectRoot, 'notebooks', 'ORCA_BPI_code.ipynb');
+    const runnerPath = path.resolve(__dirname, '..', 'scripts', 'run_orca_bpi_cpu.py');
+    const notebookPath = path.join(projectRoot, 'notebooks', 'ORCA_BPI_code.ipynb');
+    const documentDirectory = path.dirname(resolvedDocumentPath);
+    const runDirectory = path.dirname(documentDirectory);
+    const isClaimRunInput = path.basename(documentDirectory).toLowerCase() === 'inputs'
+        && path.basename(runDirectory).toLowerCase().endsWith('-additional-claim-info');
     const outputRoot = path.resolve(
         process.env.ORCA_BPI_RUNS_DIR
-            ?? path.join(path.dirname(resolvedDocumentPath), 'notebook-cpu-runs')
+            ?? (isClaimRunInput ? runDirectory : path.join(documentDirectory, 'notebook-cpu-runs'))
     );
     const workDirectory = path.join(
         outputRoot,

@@ -23,7 +23,9 @@ import { LitterDetailsPanel } from '@pages/orca/breeder/litter-details-section';
 import { LitterSearchPanel } from '@pages/orca/breeder/litter-search-section';
 import { YourBreederPortalScreen } from '@pages/orca/breeder/your-breeder-portal-page';
 import { ClaimAdjusterProfileScreen } from '@pages/orca/claim/adjuster-profile-page';
+import { ClaimAttachmentDownloadScreen } from '@pages/orca/claim/claim-attachment-download-page';
 import { ClaimDashboardScreen } from '@pages/orca/claim/claim-dashboard';
+import { ClaimCreationScreen } from '@pages/orca/claim/claim-creation-page';
 import { ClaimDetailScreen } from '@pages/orca/claim/claim-detail-page';
 import { RequestMedicalRecordScreen } from '@pages/orca/claim/request-medical-record-page';
 import { FooterPanel } from '@pages/orca/common-section/footer-section';
@@ -38,6 +40,7 @@ import { RenewByPolicyScreen } from '@pages/orca/finance/renew-by-policy-page';
 import { RenewPoliciesScreen } from '@pages/orca/finance/renew-policies-page';
 import { LoginScreen } from '@pages/orca/login/login-page';
 import { RegisterScreen } from '@pages/orca/login/register-page';
+import { AddLossItemsScreen } from '@pages/orca/loss/add-loss-items-page';
 import { IncidentDetailScreen } from '@pages/orca/loss/incident-detail-page';
 import { LossDetailScreen } from '@pages/orca/loss/loss-detail-page';
 import { McLeadDetailsScreen } from '@pages/orca/mclead/mclead-details-page';
@@ -72,6 +75,8 @@ export class OrcaScreenManager extends BasePageManager {
     private _menuTopSection?: MenuTopPanel;
     private _policyDetailPage?: PolicyDetailScreen;
     private _claimDetailPage?: ClaimDetailScreen;
+    private _claimCreationPage?: ClaimCreationScreen;
+    private _claimAttachmentDownloadPage?: ClaimAttachmentDownloadScreen;
     private _mcLeadRegistrationPage?: McLeadRegistrationScreen;
     private _mcLeadSearchPage?: McLeadSearchScreen;
     private _mcLeadDetailsPage?: McLeadDetailsScreen;
@@ -81,6 +86,7 @@ export class OrcaScreenManager extends BasePageManager {
     private _litterDetailsSection?: LitterDetailsPanel;
     private _yourBreederPortalPage?: YourBreederPortalScreen;
     private _lossDetailPage?: LossDetailScreen;
+    private _addLossItemsPage?: AddLossItemsScreen;
     private _incidentDetailPage?: IncidentDetailScreen;
     private _footerSection?: FooterPanel;
     private _pageTableSection?: PageTablePanel;
@@ -192,8 +198,20 @@ export class OrcaScreenManager extends BasePageManager {
         return this._claimDetailPage ??= new ClaimDetailScreen(this.page);
     }
 
+    get claimCreationPage(): ClaimCreationScreen {
+        return this._claimCreationPage ??= new ClaimCreationScreen(this.page);
+    }
+
+    get claimAttachmentDownloadPage(): ClaimAttachmentDownloadScreen {
+        return this._claimAttachmentDownloadPage ??= new ClaimAttachmentDownloadScreen(this.page);
+    }
+
     get lossDetailPage(): LossDetailScreen {
         return this._lossDetailPage ??= new LossDetailScreen(this.page);
+    }
+
+    get addLossItemsPage(): AddLossItemsScreen {
+        return this._addLossItemsPage ??= new AddLossItemsScreen(this.page);
     }
 
     get incidentDetailPage(): IncidentDetailScreen {
