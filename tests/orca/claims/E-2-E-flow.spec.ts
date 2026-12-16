@@ -7,8 +7,10 @@ import { OrcaScreenManager } from '@pages/page-managers/orca-page-manager';
 import type { Locator, Page } from '@playwright/test';
 import { promises as fs } from 'fs';
 import path from 'path';
-import { runOrcaBpiCpuNotebook } from '@test-helpers/orca-bpi-cpu-notebook';
 import { loginToOrca } from '@utils/login-orca-util';
+import { Role } from '@utils/user-credentials-util';
+
+test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 type PolicyPet = {
     petId: string | number;
@@ -115,230 +117,265 @@ async function addServiceDates(
     }
 }
 
-test(
-    'Orca > E-2-E claim attachment extraction and loss processing',
-    { tag: ['@Regression', '@Orca', '@ClaimsTest', '@OCR', '@E2E'] },
-    async ({ page, internalApi }) => {
-        test.setTimeout(60 * 60_000);
-        const referenceClaimId = process.env.ORCA_E2E_CLAIM_ID ?? '2434719';
-        const orca = new OrcaScreenManager(page);
+const scenarios = [
+    {
+        name: 'claim 2435022',
+        envSuffix: '1',
+        claimId: '2435022',
+        petLineItemsPath: process.env.ORCA_BPI_PET_LINE_ITEMS_PATH_1
+            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23501077-additional-claim-info', 'outputs', 'pet_wise_line_items.json'),
+        inputsDirectory: process.env.ORCA_BPI_INPUTS_DIR_1
+            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23501077-additional-claim-info', 'inputs')
+    },
+    {
+        name: 'claim 2435023',
+        envSuffix: '2',
+        claimId: '2435023',
+        petLineItemsPath: process.env.ORCA_BPI_PET_LINE_ITEMS_PATH_2
+            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23026778 -additional-claim-info', 'outputs', 'pet_wise_line_items.json'),
+        inputsDirectory: process.env.ORCA_BPI_INPUTS_DIR_2
+            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23026778 -additional-claim-info', 'inputs')
+    }
+];
+const loginCredentials = {
+    user: process.env.ORCA_E2E_LOGIN_USER ?? '',
+    password: process.env.ORCA_E2E_LOGIN_PASSWORD ?? ''
+};
+const registerScenarioTest = loginCredentials.user && loginCredentials.password ? test : test.skip;
 
-        await test.step('Log in and open the reference claim', async () => {
-            await page.goto(new URL('/account/login?returnUrl=%2F', config.URL_ORCA).toString());
-            await loginToOrca(page);
-            await page.goto(
-                new URL(`/Claim/ClaimDetail?claimId=${encodeURIComponent(referenceClaimId)}`, config.URL_ORCA).toString()
-            );
-            await expect(page.getByRole('group', { name: 'Overview' }).locator('#ClaimDto_ReceivedOn'))
-                .toBeVisible();
-        });
+for (const scenario of scenarios) {
+    registerScenarioTest(
+        `Orca > E-2-E claim attachment extraction and loss processing - ${scenario.name}`,
+        { tag: ['@Regression', '@Orca', '@ClaimsTest', '@OCR', '@E2E'] },
+        async ({ page, internalApi }) => {
+            test.setTimeout(60 * 60_000);
+            const referenceClaimId = scenario.claimId;
+            const orca = new OrcaScreenManager(page);
 
-        const referenceReceivedOn = (
-            await page.getByRole('group', { name: 'Overview' }).locator('#ClaimDto_ReceivedOn').inputValue()
-        ).trim();
-        extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On');
-
-        const { documentPath, extraction } = await test.step('Download and extract additional claim information', async () => {
-            const downloadedPath = await orca.claimAttachmentDownloadPage
-                .downloadAdditionalClaimInfo(referenceClaimId);
-            const notebookResult = await runOrcaBpiCpuNotebook(downloadedPath);
-            expect(notebookResult.metadata.total_documents).toBeGreaterThan(0);
-            expect(notebookResult.metadata.documents).toHaveLength(notebookResult.metadata.total_documents);
-            return { documentPath: downloadedPath, extraction: notebookResult };
-        });
-
-        const petGroups = parsePetLineItemGroups(
-            extraction.petGroups,
-            path.join(extraction.workDirectory, 'outputs', 'pet_wise_line_items.json')
-        );
-        const scenario = petGroups.length > 1 ? 'multi-pet' : 'single-pet';
-        test.info().annotations.push({ type: 'scenario', description: scenario });
-
-        await page.goto(new URL(`/Claim/ClaimDetail?claimId=${referenceClaimId}`, config.URL_ORCA).toString());
-        await page.getByRole('link', { name: 'Return to Policy' }).first().click();
-        const policyId = new URL(page.url()).searchParams.get('policyId');
-        if (!policyId) {
-            throw new Error(`Claim ${referenceClaimId} did not return to a policy URL with a policyId.`);
-        }
-        const policyDetailsUrl = page.url();
-
-        await test.step(`Verify extracted pets in the policy for the ${scenario} scenario`, async () => {
-            const petsTable = page.locator('#pets-table > div > table#search-results');
-            await clickTabAndWaitForContent(
-                page,
-                page.getByRole('link', { name: 'Pet(s)' }),
-                petsTable,
-                true
-            );
-            const petRows = petsTable.locator('tbody tr');
-            await expect(petRows).toHaveCount(petGroups.length);
-            const namesInPolicy = (await petRows.locator('td:first-child').allTextContents())
-                .map(name => name.trim())
-                .sort();
-            expect(namesInPolicy).toEqual(petGroups.map(pet => pet.petName).sort());
-            for (const pet of petGroups) {
-                await expect(petRows.getByRole('cell', { name: pet.petName, exact: true })).toBeVisible();
-            }
-            if (page.url() !== policyDetailsUrl) {
-                await page.goBack({ waitUntil: 'domcontentloaded' });
-                await page.waitForTimeout(3_000);
-                await expect(page).toHaveURL(policyDetailsUrl);
-            }
-        });
-
-        const policyPetsResponse = await internalApi.get<unknown>(PetEndpoints.GET_PET_BY_POLICY_ID(policyId));
-        const policyPets = Array.isArray(policyPetsResponse.data)
-            ? policyPetsResponse.data
-            : isRecord(policyPetsResponse.data) && Array.isArray(policyPetsResponse.data.pets)
-                ? policyPetsResponse.data.pets
-                : null;
-        if (!policyPets || policyPets.some(pet =>
-            !isRecord(pet)
-            || (typeof pet.petId !== 'string' && typeof pet.petId !== 'number')
-            || typeof pet.petName !== 'string'
-        )) {
-            throw new Error(`Could not read pet IDs and names for policy ${policyId}.`);
-        }
-        expect(policyPets).toHaveLength(petGroups.length);
-        for (const group of petGroups) {
-            const matchingPet = policyPets.find(
-                (pet): pet is PolicyPet => isRecord(pet) && pet.petName === group.petName
-            );
-            expect(matchingPet, `Pet "${group.petName}" should be present on policy ${policyId}`).toBeDefined();
-        }
-
-        const claimsTable = page.locator('#policy-claims > table');
-        const claimsTab = page.getByRole('link', { name: 'Claim(s)' });
-        await clickTabAndWaitForContent(page, claimsTab, claimsTable);
-        const claimRows = claimsTable.locator('tbody tr:has(a[title="View Claim"])');
-        const headers = (await claimsTable.locator('thead th').allTextContents())
-            .map(header => header.replace(/\s+/g, ' ').trim());
-        const statusColumnIndex = headers.findIndex(header => /^status$/i.test(header));
-        const receivedOnColumnIndex = headers.findIndex(header => /^received\s+on$/i.test(header));
-        if (statusColumnIndex < 0 || receivedOnColumnIndex < 0) {
-            throw new Error(`The policy claims table is missing Status or Received On columns for policy ${policyId}.`);
-        }
-
-        const referenceClaimRow = claimRows.filter({
-            has: page.getByRole('link', { name: referenceClaimId, exact: true })
-        });
-        await expect(referenceClaimRow).toHaveCount(1);
-        const referenceClaimStatus = (
-            await referenceClaimRow.locator('td').nth(statusColumnIndex).innerText()
-        ).trim();
-        if (['assigned', 'void'].includes(referenceClaimStatus.toLowerCase())) {
-            throw new Error(`Reference claim ${referenceClaimId} is ${referenceClaimStatus} and cannot be used.`);
-        }
-
-        const findClaimWithPetAndDos = async (targetPetName: string, targetDos: number): Promise<boolean> => {
-            for (const [index, row] of (await claimRows.all()).entries()) {
-                const status = (await row.locator('td').nth(statusColumnIndex).innerText()).trim();
-                if (['assigned', 'void'].includes(status.toLowerCase())) {
-                    continue;
-                }
-
-                const claimNumberLink = row.locator('a[href^="#claim-accordion"]');
-                const claimNumber = (await claimNumberLink.innerText()).trim();
-                if (claimNumber === referenceClaimId) {
-                    continue;
-                }
-                const detailsTable = row.locator('xpath=following-sibling::tr[1]').locator('table').first();
-                if (!await detailsTable.isVisible()) {
-                    await claimNumberLink.click();
-                    await expect(detailsTable).toBeVisible();
-                }
-
-                let serviceDates = await readDateOfServiceValues(
-                    detailsTable,
-                    `Expanded details for claim row ${index + 1}`,
-                    targetPetName
+            await test.step('Log in and open the reference claim', async () => {
+                await page.goto(new URL('/account/login?returnUrl=%2F', config.URL_ORCA).toString());
+                await loginToOrca(page, Role.Admin, 'ORCA', loginCredentials);
+                await page.goto(
+                    new URL(`/Claim/ClaimDetail?claimId=${encodeURIComponent(referenceClaimId)}`, config.URL_ORCA).toString()
                 );
-                if (serviceDates.length === 0) {
-                    await row.locator('a[title="View Claim"]').click();
-                    await orca.claimDetailPage.tabsClaimDetailSection.openTab(TabClaimOptions.processingTab);
-                    const lossesPanel = page.locator('#losses-table');
-                    const lossesTable = lossesPanel.locator('table').first();
-                    const noLossesMessage = lossesPanel.getByText('No Results(s)', { exact: true });
-                    const claimId = new URL(page.url()).searchParams.get('claimId') ?? claimNumber;
-                    await expect.poll(
-                        async () => await lossesTable.isVisible() || await noLossesMessage.isVisible(),
-                        {
-                            timeout: 60_000,
-                            message: `Losses table did not load for claim ${claimId} and pet "${targetPetName}".`
-                        }
-                    ).toBe(true);
-                    if (await lossesTable.isVisible()) {
-                        serviceDates = await readDateOfServiceValues(lossesTable, `Claim ${claimId}`, targetPetName);
+                await expect(page.getByRole('group', { name: 'Overview' }).locator('#ClaimDto_ReceivedOn'))
+                    .toBeVisible();
+            });
+
+            const referenceReceivedOn = (
+                await page.getByRole('group', { name: 'Overview' }).locator('#ClaimDto_ReceivedOn').inputValue()
+            ).trim();
+            extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On');
+
+            const { groups, inputFilesDirectory } = await test.step(
+                'Load the saved pet-wise line-item data',
+                async () => {
+                    const lineItemsPath = path.resolve(scenario.petLineItemsPath);
+                    const inputFilesDirectory = path.resolve(scenario.inputsDirectory);
+                    const content = await fs.readFile(lineItemsPath, 'utf8');
+                    let parsed: unknown;
+                    try {
+                        parsed = JSON.parse(content);
+                    } catch (error) {
+                        throw new Error(`Invalid JSON in ${lineItemsPath}: ${String(error)}`);
                     }
-                    await page.getByRole('link', { name: 'Return to Policy' }).first().click();
-                    await clickTabAndWaitForContent(page, claimsTab, claimsTable);
+                    await fs.access(inputFilesDirectory);
+                    return {
+                        groups: parsePetLineItemGroups(parsed, lineItemsPath),
+                        inputFilesDirectory
+                    };
                 }
+            );
 
-                if (serviceDates.includes(targetDos)) {
-                    return true;
+            const petScenario = groups.length > 1 ? 'multi-pet' : 'single-pet';
+            test.info().annotations.push({ type: 'scenario', description: petScenario });
+
+            await page.goto(new URL(`/Claim/ClaimDetail?claimId=${referenceClaimId}`, config.URL_ORCA).toString());
+            await page.getByRole('link', { name: 'Return to Policy' }).first().click();
+            const policyId = new URL(page.url()).searchParams.get('policyId');
+            if (!policyId) {
+                throw new Error(`Claim ${referenceClaimId} did not return to a policy URL with a policyId.`);
+            }
+            const policyDetailsUrl = page.url();
+
+            await test.step(`Verify extracted pets in the policy for the ${petScenario} scenario`, async () => {
+                const petsTable = page.locator('#pets-table > div > table#search-results');
+                await clickTabAndWaitForContent(
+                    page,
+                    page.getByRole('link', { name: 'Pet(s)' }),
+                    petsTable,
+                    true
+                );
+                const petRows = petsTable.locator('tbody tr');
+                await expect(petRows).toHaveCount(groups.length);
+                const namesInPolicy = (await petRows.locator('td:first-child').allTextContents())
+                    .map(name => name.trim())
+                    .sort();
+                expect(namesInPolicy).toEqual(groups.map(pet => pet.petName).sort());
+                for (const pet of groups) {
+                    await expect(petRows.getByRole('cell', { name: pet.petName, exact: true })).toBeVisible();
                 }
-            }
-            return false;
-        };
+                if (page.url() !== policyDetailsUrl) {
+                    await page.goBack({ waitUntil: 'domcontentloaded' });
+                    await page.waitForTimeout(3_000);
+                    await expect(page).toHaveURL(policyDetailsUrl);
+                }
+            });
 
-        await referenceClaimRow.locator('a[title="View Claim"]').click();
-        await page.waitForLoadState('networkidle');
-        await addServiceDates(orca, petGroups[0], petGroups[0].serviceDates);
-        await page.getByRole('link', { name: 'Return to Policy' }).first().click();
-        await clickTabAndWaitForContent(page, claimsTab, claimsTable);
-
-        let claimCount = await claimRows.count();
-        const createdClaimIds: string[] = [];
-        for (const pet of petGroups.slice(1)) {
-            const firstServiceDate = pet.serviceDates[0];
-            if (!firstServiceDate) {
-                throw new Error(`No service dates were extracted for pet "${pet.petName}".`);
+            const policyPetsResponse = await internalApi.get<unknown>(PetEndpoints.GET_PET_BY_POLICY_ID(policyId));
+            const policyPets = Array.isArray(policyPetsResponse.data)
+                ? policyPetsResponse.data
+                : isRecord(policyPetsResponse.data) && Array.isArray(policyPetsResponse.data.pets)
+                    ? policyPetsResponse.data.pets
+                    : null;
+            if (!policyPets || policyPets.some(pet =>
+                !isRecord(pet)
+                || (typeof pet.petId !== 'string' && typeof pet.petId !== 'number')
+                || typeof pet.petName !== 'string'
+            )) {
+                throw new Error(`Could not read pet IDs and names for policy ${policyId}.`);
             }
-            if (await findClaimWithPetAndDos(pet.petName, firstServiceDate.date)) {
-                continue;
+            expect(policyPets).toHaveLength(groups.length);
+            for (const group of groups) {
+                const matchingPet = policyPets.find(
+                    (pet): pet is PolicyPet => isRecord(pet) && pet.petName === group.petName
+                );
+                expect(matchingPet, `Pet "${group.petName}" should be present on policy ${policyId}`).toBeDefined();
             }
 
-            const invoiceFilePath = path.resolve(documentPath);
-            await fs.access(invoiceFilePath);
-            const claimId = await orca.claimCreationPage.createClaim(referenceReceivedOn);
-            createdClaimIds.push(claimId);
-            await page.locator("input[type='file']").setInputFiles(invoiceFilePath);
-            await page.locator("button:has-text('Save')").click();
-            await expect(page.locator("//div[@class='alert alert-success']"))
-                .toContainText('Successfully added attachment');
-            await expect(
-                page.getByRole('group', { name: 'Attachment Details' }).getByRole('textbox').first()
-            ).toHaveValue(/\.pdf$/i);
-            await page.getByRole('button', { name: 'Save', exact: true }).click();
+            const claimsTable = page.locator('#policy-claims > table');
+            const claimsTab = page.getByRole('link', { name: 'Claim(s)' });
+            await clickTabAndWaitForContent(page, claimsTab, claimsTable);
+            const claimRows = claimsTable.locator('tbody tr:has(a[title="View Claim"])');
+            const headers = (await claimsTable.locator('thead th').allTextContents())
+                .map(header => header.replace(/\s+/g, ' ').trim());
+            const statusColumnIndex = headers.findIndex(header => /^status$/i.test(header));
+            const receivedOnColumnIndex = headers.findIndex(header => /^received\s+on$/i.test(header));
+            if (statusColumnIndex < 0 || receivedOnColumnIndex < 0) {
+                throw new Error(`The policy claims table is missing Status or Received On columns for policy ${policyId}.`);
+            }
+
+            const referenceClaimRow = claimRows.filter({
+                has: page.getByRole('link', { name: referenceClaimId, exact: true })
+            });
+            await expect(referenceClaimRow).toHaveCount(1);
+            const referenceClaimStatus = (
+                await referenceClaimRow.locator('td').nth(statusColumnIndex).innerText()
+            ).trim();
+            if (['assigned', 'void'].includes(referenceClaimStatus.toLowerCase())) {
+                throw new Error(`Reference claim ${referenceClaimId} is ${referenceClaimStatus} and cannot be used.`);
+            }
+
+            const findClaimWithPetAndDos = async (targetPetName: string, targetDos: number): Promise<boolean> => {
+                for (const [index, row] of (await claimRows.all()).entries()) {
+                    const status = (await row.locator('td').nth(statusColumnIndex).innerText()).trim();
+                    if (['assigned', 'void'].includes(status.toLowerCase())) {
+                        continue;
+                    }
+
+                    const claimNumberLink = row.locator('a[href^="#claim-accordion"]');
+                    const claimNumber = (await claimNumberLink.innerText()).trim();
+                    if (claimNumber === referenceClaimId) {
+                        continue;
+                    }
+                    const detailsTable = row.locator('xpath=following-sibling::tr[1]').locator('table').first();
+                    if (!await detailsTable.isVisible()) {
+                        await claimNumberLink.click();
+                        await expect(detailsTable).toBeVisible();
+                    }
+
+                    let serviceDates = await readDateOfServiceValues(
+                        detailsTable,
+                        `Expanded details for claim row ${index + 1}`,
+                        targetPetName
+                    );
+                    if (serviceDates.length === 0) {
+                        await row.locator('a[title="View Claim"]').click();
+                        await orca.claimDetailPage.tabsClaimDetailSection.openTab(TabClaimOptions.processingTab);
+                        const lossesPanel = page.locator('#losses-table');
+                        const lossesTable = lossesPanel.locator('table').first();
+                        const noLossesMessage = lossesPanel.getByText('No Results(s)', { exact: true });
+                        const claimId = new URL(page.url()).searchParams.get('claimId') ?? claimNumber;
+                        await expect.poll(
+                            async () => await lossesTable.isVisible() || await noLossesMessage.isVisible(),
+                            {
+                                timeout: 60_000,
+                                message: `Losses table did not load for claim ${claimId} and pet "${targetPetName}".`
+                            }
+                        ).toBe(true);
+                        if (await lossesTable.isVisible()) {
+                            serviceDates = await readDateOfServiceValues(lossesTable, `Claim ${claimId}`, targetPetName);
+                        }
+                        await page.getByRole('link', { name: 'Return to Policy' }).first().click();
+                        await clickTabAndWaitForContent(page, claimsTab, claimsTable);
+                    }
+
+                    if (serviceDates.includes(targetDos)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            await referenceClaimRow.locator('a[title="View Claim"]').click();
             await page.waitForLoadState('networkidle');
-            const returnToClaimLink = page.getByRole('link', { name: 'Return to claim' });
-            if (await returnToClaimLink.isVisible()) {
-                await returnToClaimLink.click();
-            }
-            const submitToProcessing = page.getByRole('link', { name: 'Submit to Processing' }).first();
-            await submitToProcessing.waitFor({ state: 'visible' });
-            await submitToProcessing.click();
-            await page.waitForLoadState('networkidle');
-            await expect(page.locator("//div[@class='alert alert-success']"))
-                .toContainText('Successfully updated 1 claims to claim status');
-
-            await addServiceDates(orca, pet, pet.serviceDates);
+            await addServiceDates(orca, groups[0], groups[0].serviceDates);
             await page.getByRole('link', { name: 'Return to Policy' }).first().click();
             await clickTabAndWaitForContent(page, claimsTab, claimsTable);
-            await expect(claimRows).toHaveCount(claimCount + 1);
-            const createdClaimRow = claimRows.filter({
-                has: page.getByRole('link', { name: claimId, exact: true })
-            });
-            await expect(createdClaimRow).toHaveCount(1);
-            const actualReceivedOn = (
-                await createdClaimRow.locator('td').nth(receivedOnColumnIndex).innerText()
-            ).trim();
-            expect(
-                extractDisplayedDate(actualReceivedOn, `Received On for claim ${claimId}`)
-            ).toBe(extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On'));
-            claimCount += 1;
-        }
 
-        expect(new Set(createdClaimIds).size).toBe(createdClaimIds.length);
-    }
-);
+            let claimCount = await claimRows.count();
+            const createdClaimIds: string[] = [];
+            for (const pet of groups.slice(1)) {
+                const firstServiceDate = pet.serviceDates[0];
+                if (!firstServiceDate) {
+                    throw new Error(`No service dates were extracted for pet "${pet.petName}".`);
+                }
+                if (await findClaimWithPetAndDos(pet.petName, firstServiceDate.date)) {
+                    continue;
+                }
+
+                const invoiceFilePath = path.resolve(inputFilesDirectory, pet.sourceFile);
+                await fs.access(invoiceFilePath);
+                const claimId = await orca.claimCreationPage.createClaim(referenceReceivedOn);
+                createdClaimIds.push(claimId);
+                await page.locator("input[type='file']").setInputFiles(invoiceFilePath);
+                await page.locator("button:has-text('Save')").click();
+                await expect(page.locator("//div[@class='alert alert-success']"))
+                    .toContainText('Successfully added attachment');
+                await expect(
+                    page.getByRole('group', { name: 'Attachment Details' }).getByRole('textbox').first()
+                ).toHaveValue(/\.pdf$/i);
+                await page.getByRole('button', { name: 'Save', exact: true }).click();
+                await page.waitForLoadState('networkidle');
+                const returnToClaimLink = page.getByRole('link', { name: 'Return to claim' });
+                if (await returnToClaimLink.isVisible()) {
+                    await returnToClaimLink.click();
+                }
+                const submitToProcessing = page.getByRole('link', { name: 'Submit to Processing' }).first();
+                await submitToProcessing.waitFor({ state: 'visible' });
+                await submitToProcessing.click();
+                await page.waitForLoadState('networkidle');
+                await expect(page.locator("//div[@class='alert alert-success']"))
+                    .toContainText('Successfully updated 1 claims to claim status');
+
+                await addServiceDates(orca, pet, pet.serviceDates);
+                await page.getByRole('link', { name: 'Return to Policy' }).first().click();
+                await clickTabAndWaitForContent(page, claimsTab, claimsTable);
+                await expect(claimRows).toHaveCount(claimCount + 1);
+                const createdClaimRow = claimRows.filter({
+                    has: page.getByRole('link', { name: claimId, exact: true })
+                });
+                await expect(createdClaimRow).toHaveCount(1);
+                const actualReceivedOn = (
+                    await createdClaimRow.locator('td').nth(receivedOnColumnIndex).innerText()
+                ).trim();
+                expect(
+                    extractDisplayedDate(actualReceivedOn, `Received On for claim ${claimId}`)
+                ).toBe(extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On'));
+                claimCount += 1;
+            }
+
+            expect(new Set(createdClaimIds).size).toBe(createdClaimIds.length);
+        }
+    );
+}

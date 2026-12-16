@@ -1,6 +1,6 @@
 import { TabClaimOptions, TabsClaimDetailPanel } from '@pages/orca/claim/tabs-claim-detail-section';
 import { BasePage } from '@pages/base-page';
-import { getStateCodeFromAddressOrThrow, getStateNameFromCode } from '@utils/state-code-util';
+import { getStateCodeFromAddressOrThrow, getStateNameFromCode, getZipCodeFromAddress } from '@utils/state-code-util';
 import { LossDetailScreen } from './loss-detail-page';
 
 export interface InvoiceLossLineItem {
@@ -62,7 +62,7 @@ export class AddLossItemsScreen extends BasePage {
                 throw new Error('Both clinic name and clinic address are required to select the invoice clinic.');
             }
             const state = getStateNameFromCode(getStateCodeFromAddressOrThrow(clinicAddress));
-            const zipCode = clinicAddress.match(/\b\d{5}\b/)?.[0] ?? '';
+            const zipCode = getZipCodeFromAddress(clinicAddress) ?? '';
             const normalizedClinicName = clinicName.replace(', Inc', ' ').replace('content: ', '').trim();
             await this.lossDetail.findAndChooseVet(state, normalizedClinicName, 1, zipCode);
         } else {

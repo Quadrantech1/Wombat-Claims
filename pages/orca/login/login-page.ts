@@ -16,10 +16,10 @@ export class LoginScreen extends BasePage {
   messageErrorLabel = new Label(this.page, '//div[@class="alert alert-error"]');
 
   async performLogin(user: string, password: string): Promise<void> {
-    logger.info('[LoginPage.loginTask] Login using user: ' + user + ' and password: ' + password);
-    await this.emailTextBox.setText(user);
-    await this.passwordTextBox.setText(password);
-    await this.loginButton.click();
+    logger.info('[LoginPage.performLogin] Submitting login form.');
+    await this.emailTextBox.getLocator().fill(user);
+    await this.passwordTextBox.getLocator().fill(password);
+    await this.loginButton.clickAndWait();
   }
 
 

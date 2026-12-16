@@ -139,52 +139,40 @@ export function getStateCodeFromAddress(address: string): string | null {
     return null;
   }
 
-  // Remove extra whitespace and normalize
-  const cleanAddress = address.trim();
-
-  // Split by comma to get address parts
-  const addressParts = cleanAddress.split(',').map(part => part.trim());
+  const addressParts = address.trim().split(',').map(part => part.trim());
 
   if (addressParts.length < 2) {
     return null;
   }
 
-  // The state is typically in the last or second-to-last part
-  // Last part usually contains state and zip code
-  const lastPart = addressParts[addressParts.length - 1];
-
-  // Extract the first 2-letter uppercase portion that matches state codes
-  const stateMatch = lastPart.match(/([A-Z]{2})/);
-  if (stateMatch) {
-    const extractedCode = stateMatch[1];
-    if (isValidStateCode(extractedCode)) {
-      return extractedCode;
-    }
-  }
-
-  // Try to find state name or code in the last two parts
-  for (let i = addressParts.length - 1; i >= Math.max(0, addressParts.length - 2); i--) {
-    const part = addressParts[i].trim();
-
-    // Check if it's a 2-letter state code
-    if (part.length === 2 && isValidStateCode(part)) {
-      return part;
+  const stateParts = addressParts.slice(-2).reverse();
+  for (const part of stateParts) {
+    const withoutZip = part.replace(/\s+\d{5}(?:-\d{4})?$/, '').trim();
+    const codeMatch = withoutZip.match(/(?:^|\s)([A-Z]{2})$/i);
+    if (codeMatch && isValidStateCode(codeMatch[1])) {
+      return codeMatch[1].toUpperCase();
     }
 
-    // Check if it contains a state code followed by zip
-    const codeWithZip = part.match(/^([A-Z]{2})\s+\d{5}/);
-    if (codeWithZip && isValidStateCode(codeWithZip[1])) {
-      return codeWithZip[1];
+    const exactStateCode = getStateCodeFromName(withoutZip);
+    if (exactStateCode) {
+      return exactStateCode;
     }
 
-    // Check if it's a full state name
-    const stateCode = getStateCodeFromName(part);
-    if (stateCode) {
-      return stateCode;
+    const stateNameMatch = Object.entries(US_STATE_CODES)
+      .sort(([, left], [, right]) => right.length - left.length)
+      .find(([, name]) => withoutZip.toLowerCase().endsWith(` ${name.toLowerCase()}`));
+    if (stateNameMatch) {
+      return stateNameMatch[0];
     }
   }
 
   return null;
+}
+
+export function getZipCodeFromAddress(address: string): string | null {
+  const zipCodes = address.match(/\b\d{5}(?:-\d{4})?\b/g);
+  const zipCode = zipCodes?.[zipCodes.length - 1];
+  return zipCode?.slice(0, 5) ?? null;
 }
 
 /**

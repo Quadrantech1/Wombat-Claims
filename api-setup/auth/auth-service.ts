@@ -1,7 +1,6 @@
 import { request } from '@playwright/test';
 import { CustomerEndpoints } from '../endpoints/customer-endpoints';
 import { logger } from '@utils/logger-util';
-import { formatHttpLog } from '@utils/logger-util';
 
 export class AuthService {
     /**
@@ -29,17 +28,7 @@ export class AuthService {
             const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
             const fullUrl = `${baseUrl}${CustomerEndpoints.LOGIN}`;
 
-            // Request logging for debugging
-            logger.info(
-                formatHttpLog({
-                    type: 'REQUEST',
-                    method: 'POST',
-                    url: fullUrl,
-                    headers,
-                    body: requestBody,
-                    source: 'AuthService.loginApi'
-                })
-            );
+            logger.info(`[AuthService.loginApi] Sending login request to ${fullUrl}.`);
 
             // Send the POST request to the login endpoint
             const loginResponse = await tempContext.post(CustomerEndpoints.LOGIN, {
@@ -66,16 +55,7 @@ export class AuthService {
                 throw new Error('[AuthService.loginApi] No token found in authentication response');
             }
 
-            logger.info(
-                formatHttpLog({
-                    type: 'RESPONSE',
-                    url: fullUrl,
-                    status: loginResponse.status(),
-                    headers: loginResponse.headers(),
-                    body: { accessToken },
-                    source: 'AuthService.loginApi'
-                })
-            );
+            logger.info(`[AuthService.loginApi] Authentication succeeded with status ${loginResponse.status()}.`);
             return { accessToken, refreshToken };
         } finally {
             // Dispose of the temporary request context

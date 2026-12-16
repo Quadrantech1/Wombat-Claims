@@ -18,7 +18,7 @@ import { readFile } from 'fs/promises';
 // import { IncidentPopup, IncidentModal } from './incident-modal';
 import path from 'path';
 import { VetData } from '@data/orca/vet-data';
-import { getStateNameFromCode, getStateCodeFromName, isValidStateCode, getStateCodeFromAddress, getStateCodeFromAddressOrThrow } from '@utils/state-code-util';
+import { getStateNameFromCode, getStateCodeFromName, isValidStateCode, getStateCodeFromAddress, getStateCodeFromAddressOrThrow, getZipCodeFromAddress } from '@utils/state-code-util';
 import { getCleanDescription } from '@utils/description-util';
 
 
@@ -240,9 +240,7 @@ export class LossDetailScreen extends BasePage {
     await this.petSelect.click();
     await this.petSelect.selectOption(pets[0].pet_name);
     const address = documents[0].clinic_address;
-    const zipCode = typeof address === 'string'
-  ? address.match(/\b\d{5}\b/)?.[0].trim()
-  : undefined;
+    const zipCode = typeof address === 'string' ? getZipCodeFromAddress(address) ?? undefined : undefined;
     // await this.fillNewVetForm({ 
     //   vetName: '' + documents.clinic_name,
     //   zipCode: 'zipCode'

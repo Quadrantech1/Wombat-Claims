@@ -18,6 +18,15 @@ export class OrcaAuthHelper {
      */
     static async buildUserInfoCookie(role: Role, brand: Brand = 'ORCA'): Promise<any> {
         logger.info(`[OrcaAuthHelper.buildUserInfoCookie] - Building cookie for role: ${role}`);
+        const { user, password } = getCredentialsForRole(role);
+        return this.buildUserInfoCookieWithCredentials(user, password, brand);
+    }
+
+    static async buildUserInfoCookieWithCredentials(
+        user: string,
+        password: string,
+        brand: Brand = 'ORCA'
+    ): Promise<any> {
         let baseUrl;
         if (brand === 'ORCA_GROUP') {
             baseUrl = config.URL_ORCA_GROUP;
@@ -25,7 +34,6 @@ export class OrcaAuthHelper {
             baseUrl = config.URL_ORCA;
         }
 
-        const { user, password } = getCredentialsForRole(role);
         const { accessToken, refreshToken } = await AuthService.loginApi(config.API_HOST, user, password);
 
         let sysId;

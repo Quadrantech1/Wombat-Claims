@@ -6,6 +6,11 @@ import { Role } from '@utils/user-credentials-util';
 import { Brand } from './brand-util';
 import { logger } from './logger-util';
 
+export type OrcaLoginCredentials = {
+    user: string;
+    password: string;
+};
+
 /**
  * Logs in to Orca in a Playwright browser context by setting the userInfo cookie and reloading the page.
  *
@@ -14,9 +19,16 @@ import { logger } from './logger-util';
  * @param {Brand} brand - The brand for which to set the cookie (default is 'ORCA').
  * @returns {Promise<void>} Resolves when the cookie is set and the page is reloaded as the specified user.
  */
-export async function loginToOrcaViaAPI(page: Page, role: Role, brand: Brand = 'ORCA'): Promise<void> {
+export async function loginToOrcaViaAPI(
+    page: Page,
+    role: Role,
+    brand: Brand = 'ORCA',
+    credentials?: OrcaLoginCredentials
+): Promise<void> {
     logger.info(`[login-orca-util.loginToOrcaViaAPI] - Logging in as ${role}`);
-    const cookie = await OrcaAuthHelper.buildUserInfoCookie(role, brand);
+    const cookie = credentials
+        ? await OrcaAuthHelper.buildUserInfoCookieWithCredentials(credentials.user, credentials.password, brand)
+        : await OrcaAuthHelper.buildUserInfoCookie(role, brand);
     await page.context().addCookies([cookie]);
     await page.reload({ waitUntil: 'load' });
     logger.info(`[login-orca-util.loginToOrcaViaAPI] - Page reloaded as user ${role} for domain: ${cookie.domain}`);
@@ -33,11 +45,19 @@ export async function loginToOrcaViaAPI(page: Page, role: Role, brand: Brand = '
  * @param {Brand} brand - The brand for which to log in (default is 'ORCA').
  * @returns {Promise<void>} Resolves when the user is logged in using the appropriate method for the current configuration.
  */
-export async function loginToOrca(page: Page, role: Role = Role.Admin, brand: Brand = 'ORCA'): Promise<void> {
+export async function loginToOrca(
+    page: Page,
+    role: Role = Role.Admin,
+    brand: Brand = 'ORCA',
+    credentials?: OrcaLoginCredentials
+): Promise<void> {
     logger.info(`[login-orca-util.loginToOrca] - Logging in as ${role} (MFA enabled: ${config.IS_ENABLED_ORCA_MFA})`);
 
     if (config.IS_ENABLED_ORCA_MFA) {
-        await loginToOrcaViaAPI(page, role, brand);
+        await loginToOrcaViaAPI(page, role, brand, credentials);
+    } else if (credentials) {
+        const loginPage = new LoginScreen(page);
+        await loginPage.performLogin(credentials.user, credentials.password);
     } else {
         const loginPage = new LoginScreen(page);
         await loginPage.signedInAsRole(role);
