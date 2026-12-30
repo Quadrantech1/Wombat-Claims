@@ -57,7 +57,7 @@ test('fails clearly when no line items have a positive finite allowed amount', (
             }
         ],
         'test data'
-    )).toThrow('does not contain any line items with a finite, positive allowed amount');
+    )).toThrow('does not contain any line items with a valid service date and a finite, positive allowed amount');
 });
 
 test('accepts a pet-wise service date without a clinic address', () => {
@@ -105,4 +105,40 @@ test('does not remap extracted names for multi-pet claims', () => {
 
     expect(alignSinglePetGroupWithPolicy(extractedGroups, ['Policy Pet One', 'Policy Pet Two']))
         .toBe(extractedGroups);
+});
+
+test('skips service dates without a valid date and keeps other dated items', () => {
+    const groups = parsePetLineItemGroups(
+        [
+            {
+                pet_name: 'Boba',
+                source_file: 'invoice.pdf',
+                line_item_count: 2,
+                service_dates: [
+                    {
+                        service_date: null,
+                        clinic_name: 'Test Clinic',
+                        clinic_address: null,
+                        line_items: [
+                            { description: 'Undated item', quantity: '1', allowed: '15.00' }
+                        ]
+                    },
+                    {
+                        service_date: '03/17/2025',
+                        clinic_name: 'Test Clinic',
+                        clinic_address: null,
+                        line_items: [
+                            { description: 'Dated item', quantity: '1', allowed: '20.00' }
+                        ]
+                    }
+                ]
+            }
+        ],
+        'test data'
+    );
+
+    expect(groups[0].serviceDates).toHaveLength(1);
+    expect(groups[0].serviceDates[0].lineItems).toEqual([
+        { description: 'Dated item', quantity: '1', allowed: '20.00' }
+    ]);
 });

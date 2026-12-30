@@ -53,16 +53,20 @@ function positiveAllowedAmount(value: unknown): string | undefined {
     return Number.isFinite(numericAmount) && numericAmount > 0 ? amount : undefined;
 }
 
-function dateToTimestamp(value: unknown, description: string): number {
+function tryDateToTimestamp(value: unknown): number | undefined {
     if (typeof value !== 'string') {
-        throw new Error(`${description} must be a date string.`);
+        return undefined;
     }
 
     const trimmed = value.trim();
+    if (!trimmed) {
+        return undefined;
+    }
+
     const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
     const usMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
     if (!isoMatch && !usMatch) {
-        throw new Error(`${description} has an unsupported date format: "${trimmed}".`);
+        return undefined;
     }
 
     const shortYear = !isoMatch && Number(usMatch?.[3]) < 100;
@@ -78,7 +82,7 @@ function dateToTimestamp(value: unknown, description: string): number {
         || date.getUTCMonth() !== month - 1
         || date.getUTCDate() !== day
     ) {
-        throw new Error(`${description} is not a valid calendar date: "${trimmed}".`);
+        return undefined;
     }
     return timestamp;
 }
@@ -103,7 +107,7 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
         }
 
         let sourceLineItemCount = 0;
-        const serviceDates = group.service_dates.map((serviceDate, dateIndex): PetServiceDate => {
+        const serviceDates = group.service_dates.flatMap((serviceDate, dateIndex): PetServiceDate[] => {
             const dateLocation = `${groupLocation}.service_dates[${dateIndex}]`;
             if (
                 !isRecord(serviceDate)
@@ -115,6 +119,12 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
             }
 
             sourceLineItemCount += serviceDate.line_items.length;
+            const date = tryDateToTimestamp(serviceDate.service_date);
+            if (date === undefined) {
+                logger.warning(`${dateLocation} skipped because it has no valid service date.`);
+                return [];
+            }
+
             const lineItems = serviceDate.line_items.flatMap((item, itemIndex): InvoiceLossLineItem[] => {
                 if (!isRecord(item)) {
                     throw new Error(
@@ -145,14 +155,14 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
                 }];
             });
 
-            return {
-                date: dateToTimestamp(serviceDate.service_date, `${dateLocation}.service_date`),
+            return [{
+                date,
                 clinicName: typeof serviceDate.clinic_name === 'string' ? serviceDate.clinic_name.trim() : '',
                 clinicAddress: typeof serviceDate.clinic_address === 'string'
                     ? serviceDate.clinic_address.trim()
                     : '',
                 lineItems
-            };
+            }];
         });
 
         if (typeof group.line_item_count !== 'number' || group.line_item_count !== sourceLineItemCount) {
@@ -174,7 +184,7 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
         0
     );
     if (validLineItemCount === 0) {
-        throw new Error(`${description} does not contain any line items with a finite, positive allowed amount.`);
+        throw new Error(`${description} does not contain any line items with a valid service date and a finite, positive allowed amount.`);
     }
 
     return groups;
