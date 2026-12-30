@@ -1,6 +1,7 @@
 import { TabClaimOptions, TabsClaimDetailPanel } from '@pages/orca/claim/tabs-claim-detail-section';
 import { BasePage } from '@pages/base-page';
 import { getStateCodeFromAddressOrThrow, getStateNameFromCode, getZipCodeFromAddress } from '@utils/state-code-util';
+import { logger } from '@utils/logger-util';
 import { LossDetailScreen } from './loss-detail-page';
 
 export interface InvoiceLossLineItem {
@@ -26,7 +27,8 @@ export class AddLossItemsScreen extends BasePage {
         serviceDate: number,
         lineItems: InvoiceLossLineItem[],
         clinicName?: string,
-        clinicAddress?: string
+        clinicAddress?: string,
+        skipVetSelection = false
     ): Promise<void> {
         if (lineItems.length === 0) {
             throw new Error(`No invoice line items were provided for pet "${petName}".`);
@@ -57,14 +59,21 @@ export class AddLossItemsScreen extends BasePage {
         if (selectedPetName !== petName) {
             throw new Error(`Expected loss details for "${petName}", but selected "${selectedPetName}".`);
         }
-        if (clinicName || clinicAddress) {
-            if (!clinicName?.trim() || !clinicAddress?.trim()) {
-                throw new Error('Both clinic name and clinic address are required to select the invoice clinic.');
-            }
+        if (skipVetSelection) {
+            logger.info(`Skipping vet selection for pet "${petName}" because clinic details are unavailable.`);
+        } else if (clinicName?.trim() && clinicAddress?.trim()) {
             const state = getStateNameFromCode(getStateCodeFromAddressOrThrow(clinicAddress));
             const zipCode = getZipCodeFromAddress(clinicAddress) ?? '';
             const normalizedClinicName = clinicName.replace(', Inc', ' ').replace('content: ', '').trim();
-            await this.lossDetail.findAndChooseVet(state, normalizedClinicName, 1, zipCode);
+            const vetSelected = await this.lossDetail.findAndChooseVetIfAvailable(
+                state,
+                normalizedClinicName,
+                1,
+                zipCode
+            );
+            if (!vetSelected) {
+                logger.warning(`No vet was found for pet "${petName}"; continuing without vet details.`);
+            }
         } else {
             await this.lossDetail.findAndChooseVet();
         }

@@ -1,4 +1,5 @@
 import type { InvoiceLossLineItem } from '@pages/orca/loss/add-loss-items-page';
+import { logger } from '@utils/logger-util';
 
 export type PetServiceDate = {
     date: number;
@@ -17,6 +18,16 @@ type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function positiveAllowedAmount(value: unknown): string | undefined {
+    if (typeof value !== 'string' && typeof value !== 'number') {
+        return undefined;
+    }
+
+    const amount = String(value).trim();
+    const numericAmount = Number(amount.replace(/[$,\s]/g, ''));
+    return Number.isFinite(numericAmount) && numericAmount > 0 ? amount : undefined;
 }
 
 function dateToTimestamp(value: unknown, description: string): number {
@@ -54,7 +65,7 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
         throw new Error(`${description} must contain at least one pet line-item group.`);
     }
 
-    return value.map((group, groupIndex) => {
+    const groups = value.map((group, groupIndex) => {
         const groupLocation = `${description} entry ${groupIndex}`;
         if (
             !isRecord(group)
@@ -68,51 +79,61 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
             throw new Error(`${groupLocation} must have pet_name, source_file, and service_dates.`);
         }
 
+        let sourceLineItemCount = 0;
         const serviceDates = group.service_dates.map((serviceDate, dateIndex): PetServiceDate => {
             const dateLocation = `${groupLocation}.service_dates[${dateIndex}]`;
             if (
                 !isRecord(serviceDate)
-                || typeof serviceDate.clinic_name !== 'string'
-                || serviceDate.clinic_name.trim() === ''
-                || typeof serviceDate.clinic_address !== 'string'
-                || serviceDate.clinic_address.trim() === ''
+                || (serviceDate.clinic_name != null && typeof serviceDate.clinic_name !== 'string')
+                || (serviceDate.clinic_address != null && typeof serviceDate.clinic_address !== 'string')
                 || !Array.isArray(serviceDate.line_items)
             ) {
-                throw new Error(`${dateLocation} must have clinic_name, clinic_address, and line_items.`);
+                throw new Error(`${dateLocation} must have a service date and line_items; clinic details are optional.`);
             }
 
-            const lineItems = serviceDate.line_items.map((item, itemIndex): InvoiceLossLineItem => {
+            sourceLineItemCount += serviceDate.line_items.length;
+            const lineItems = serviceDate.line_items.flatMap((item, itemIndex): InvoiceLossLineItem[] => {
+                if (!isRecord(item)) {
+                    throw new Error(
+                        `${dateLocation}.line_items[${itemIndex}] must be an object.`
+                    );
+                }
+                const allowed = positiveAllowedAmount(item.allowed);
+                if (allowed === undefined) {
+                    logger.warning(
+                        `${dateLocation}.line_items[${itemIndex}] skipped because its allowed amount is not finite and positive.`
+                    );
+                    return [];
+                }
                 if (
-                    !isRecord(item)
-                    || typeof item.description !== 'string'
+                    typeof item.description !== 'string'
                     || item.description.trim() === ''
                     || (typeof item.quantity !== 'string' && typeof item.quantity !== 'number')
                     || String(item.quantity).trim() === ''
-                    || (typeof item.allowed !== 'string' && typeof item.allowed !== 'number')
-                    || String(item.allowed).trim() === ''
                 ) {
                     throw new Error(
-                        `${dateLocation}.line_items[${itemIndex}] must have description, quantity, and allowed amount.`
+                        `${dateLocation}.line_items[${itemIndex}] must have description and quantity.`
                     );
                 }
-                return {
+                return [{
                     description: item.description.trim(),
                     quantity: String(item.quantity).trim(),
-                    allowed: String(item.allowed).trim()
-                };
+                    allowed
+                }];
             });
 
             return {
                 date: dateToTimestamp(serviceDate.service_date, `${dateLocation}.service_date`),
-                clinicName: serviceDate.clinic_name.trim(),
-                clinicAddress: serviceDate.clinic_address.trim(),
+                clinicName: typeof serviceDate.clinic_name === 'string' ? serviceDate.clinic_name.trim() : '',
+                clinicAddress: typeof serviceDate.clinic_address === 'string'
+                    ? serviceDate.clinic_address.trim()
+                    : '',
                 lineItems
             };
         });
 
-        const lineItemCount = serviceDates.reduce((total, serviceDate) => total + serviceDate.lineItems.length, 0);
-        if (typeof group.line_item_count !== 'number' || group.line_item_count !== lineItemCount) {
-            throw new Error(`${groupLocation}.line_item_count must match the service-date line item count.`);
+        if (typeof group.line_item_count !== 'number' || group.line_item_count !== sourceLineItemCount) {
+            throw new Error(`${groupLocation}.line_item_count must match the extracted service-date line item count.`);
         }
 
         return {
@@ -121,4 +142,17 @@ export function parsePetLineItemGroups(value: unknown, description: string): Pet
             serviceDates
         };
     });
+
+    const validLineItemCount = groups.reduce(
+        (total, group) => total + group.serviceDates.reduce(
+            (dateTotal, serviceDate) => dateTotal + serviceDate.lineItems.length,
+            0
+        ),
+        0
+    );
+    if (validLineItemCount === 0) {
+        throw new Error(`${description} does not contain any line items with a finite, positive allowed amount.`);
+    }
+
+    return groups;
 }

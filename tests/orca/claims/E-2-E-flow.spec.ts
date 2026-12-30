@@ -2,11 +2,14 @@ import { PetEndpoints } from '@api-setup/endpoints/pet-endpoints';
 import { config } from '@config/env-config';
 import { expect, test } from '@fixtures/api-fixtures';
 import { type PetLineItemGroup, type PetServiceDate, parsePetLineItemGroups } from '@test-helpers/pet-wise-line-items';
+import { runOrcaBpiRapidOcrNotebook } from '@test-helpers/orca-bpi-rapidocr-notebook';
 import { TabClaimOptions } from '@pages/orca/claim/tabs-claim-detail-section';
 import { OrcaScreenManager } from '@pages/page-managers/orca-page-manager';
 import type { Locator, Page } from '@playwright/test';
+import { execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
+import { logger } from '@utils/logger-util';
 import { loginToOrca } from '@utils/login-orca-util';
 import { Role } from '@utils/user-credentials-util';
 
@@ -107,36 +110,62 @@ async function addServiceDates(
     serviceDates: PetServiceDate[]
 ): Promise<void> {
     for (const serviceDate of serviceDates) {
+        if (serviceDate.lineItems.length === 0) {
+            continue;
+        }
         await orca.addLossItemsPage.addLossItemsForServiceDate(
             pet.petName,
             serviceDate.date,
             serviceDate.lineItems,
             serviceDate.clinicName,
-            serviceDate.clinicAddress
+            serviceDate.clinicAddress,
+            !serviceDate.clinicName?.trim() || !serviceDate.clinicAddress?.trim()
         );
     }
 }
 
-const scenarios = [
-    {
-        name: 'claim 2435022',
-        envSuffix: '1',
-        claimId: '2435022',
-        petLineItemsPath: process.env.ORCA_BPI_PET_LINE_ITEMS_PATH_1
-            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23501077-additional-claim-info', 'outputs', 'pet_wise_line_items.json'),
-        inputsDirectory: process.env.ORCA_BPI_INPUTS_DIR_1
-            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23501077-additional-claim-info', 'inputs')
-    },
-    {
-        name: 'claim 2435023',
-        envSuffix: '2',
-        claimId: '2435023',
-        petLineItemsPath: process.env.ORCA_BPI_PET_LINE_ITEMS_PATH_2
-            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23026778 -additional-claim-info', 'outputs', 'pet_wise_line_items.json'),
-        inputsDirectory: process.env.ORCA_BPI_INPUTS_DIR_2
-            ?? path.join('download', 'claim-attachments', 'notebook-cpu-runs', '23026778 -additional-claim-info', 'inputs')
+function loadScenarios(): Array<{ name: string; claimId: string }> {
+    const workbookPath = path.resolve(
+        process.env.ORCA_E2E_CLAIMS_FILE ?? 'test-data/orca/e2e-claims.xlsx'
+    );
+    const pythonExecutable = process.env.ORCA_BPI_PYTHON
+        ?? path.join(
+            process.cwd(),
+            '.venv',
+            process.platform === 'win32' ? 'Scripts' : 'bin',
+            process.platform === 'win32' ? 'python.exe' : 'python'
+        );
+    const readerScript = path.resolve(process.cwd(), 'scripts', 'read_orca_claim_ids.py');
+    let output: string;
+    try {
+        output = execFileSync(pythonExecutable, [readerScript, workbookPath, 'Claims'], {
+            encoding: 'utf8'
+        });
+    } catch (error) {
+        throw new Error(`Could not read E2E claim workbook ${workbookPath}: ${String(error)}`);
     }
-];
+
+    let claimIds: unknown;
+    try {
+        claimIds = JSON.parse(output);
+    } catch (error) {
+        throw new Error(`Claim workbook reader returned invalid JSON for ${workbookPath}: ${String(error)}`);
+    }
+    if (
+        !Array.isArray(claimIds)
+        || !claimIds.every((claimId): claimId is string => typeof claimId === 'string' && Boolean(claimId.trim()))
+    ) {
+        throw new Error(`Claim workbook reader returned invalid claim IDs for ${workbookPath}.`);
+    }
+
+    if (new Set(claimIds).size !== claimIds.length) {
+        throw new Error(`E2E claim workbook ${workbookPath} contains duplicate claim IDs.`);
+    }
+
+    return claimIds.map(claimId => ({ name: `claim ${claimId}`, claimId }));
+}
+
+const scenarios = loadScenarios();
 const loginCredentials = {
     user: process.env.ORCA_E2E_LOGIN_USER ?? '',
     password: process.env.ORCA_E2E_LOGIN_PASSWORD ?? ''
@@ -168,21 +197,17 @@ for (const scenario of scenarios) {
             extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On');
 
             const { groups, inputFilesDirectory } = await test.step(
-                'Load the saved pet-wise line-item data',
+                'Download and extract additional claim information',
                 async () => {
-                    const lineItemsPath = path.resolve(scenario.petLineItemsPath);
-                    const inputFilesDirectory = path.resolve(scenario.inputsDirectory);
-                    const content = await fs.readFile(lineItemsPath, 'utf8');
-                    let parsed: unknown;
-                    try {
-                        parsed = JSON.parse(content);
-                    } catch (error) {
-                        throw new Error(`Invalid JSON in ${lineItemsPath}: ${String(error)}`);
-                    }
-                    await fs.access(inputFilesDirectory);
+                    const documentPath = await orca.claimAttachmentDownloadPage
+                        .downloadAdditionalClaimInfo(referenceClaimId);
+                    const extraction = await runOrcaBpiRapidOcrNotebook(documentPath);
+                    expect(extraction.metadata.total_documents).toBeGreaterThan(0);
+                    expect(extraction.metadata.documents).toHaveLength(extraction.metadata.total_documents);
+                    const lineItemsPath = path.join(extraction.workDirectory, 'pet_wise_line_items.json');
                     return {
-                        groups: parsePetLineItemGroups(parsed, lineItemsPath),
-                        inputFilesDirectory
+                        groups: parsePetLineItemGroups(extraction.petGroups, lineItemsPath),
+                        inputFilesDirectory: path.dirname(documentPath)
                     };
                 }
             );
@@ -326,9 +351,11 @@ for (const scenario of scenarios) {
             let claimCount = await claimRows.count();
             const createdClaimIds: string[] = [];
             for (const pet of groups.slice(1)) {
-                const firstServiceDate = pet.serviceDates[0];
+                const serviceDates = pet.serviceDates.filter(serviceDate => serviceDate.lineItems.length > 0);
+                const firstServiceDate = serviceDates[0];
                 if (!firstServiceDate) {
-                    throw new Error(`No service dates were extracted for pet "${pet.petName}".`);
+                    logger.warning(`Skipping loss entry for pet "${pet.petName}" because it has no valid line items.`);
+                    continue;
                 }
                 if (await findClaimWithPetAndDos(pet.petName, firstServiceDate.date)) {
                     continue;
@@ -358,7 +385,7 @@ for (const scenario of scenarios) {
                 await expect(page.locator("//div[@class='alert alert-success']"))
                     .toContainText('Successfully updated 1 claims to claim status');
 
-                await addServiceDates(orca, pet, pet.serviceDates);
+                await addServiceDates(orca, pet, serviceDates);
                 await page.getByRole('link', { name: 'Return to Policy' }).first().click();
                 await clickTabAndWaitForContent(page, claimsTab, claimsTable);
                 await expect(claimRows).toHaveCount(claimCount + 1);

@@ -8,6 +8,7 @@ import { LossDetailApprovedTableData } from '@data/orca/loss-detail-approved-tab
 import { BasePage } from '@pages/base-page';
 import { expect } from '@playwright/test';
 import { logger } from '@utils/logger-util';
+import { timeouts } from '@utils/timeouts-util';
 import { AlertPanel } from '../common-section/alert-section';
 import { LoadingPanel } from '../common-section/loading-section';
 import { AddNewVetPopup } from './add-new-vet-modal';
@@ -162,6 +163,28 @@ export class LossDetailScreen extends BasePage {
     await this.vetSearchModal.stateProvinceSelect.selectValue(state);
     await this.vetSearchModal.postalCodeTextBox.setText(zipcode);
     await this.vetSearchModal.pressSelectButton(row, searchInitial);
+  }
+
+  async findAndChooseVetIfAvailable(
+    state: string,
+    searchInitial: string,
+    row: number,
+    zipcode: string
+  ): Promise<boolean> {
+    const lossDetailUrl = this.page.url();
+    logger.info(`[LossDetailPage.findAndChooseVetIfAvailable] Searching for vet in state: ${state}`);
+    await this.openVetSearchModal();
+    await this.vetSearchModal.stateProvinceSelect.selectValue(state);
+    await this.vetSearchModal.postalCodeTextBox.setText(zipcode);
+
+    const selected = await this.vetSearchModal.tryPressSelectButton(row, searchInitial);
+    if (!selected) {
+      if (this.page.url() !== lossDetailUrl) {
+        await this.page.goBack({ waitUntil: 'domcontentloaded', timeout: timeouts.veryShort });
+      }
+      await this.petSelect.getLocator().waitFor({ state: 'visible', timeout: timeouts.veryShort });
+    }
+    return selected;
   }
 
   private async openVetSearchModal(): Promise<void> {

@@ -135,6 +135,7 @@ export function isValidStateCode(stateCode: string): boolean {
  * @returns The 2-letter state code, or null if unable to extract
  */
 export function getStateCodeFromAddress(address: string): string | null {
+  address=address.replace("MaryLand","MD")
   if (!address || typeof address !== 'string') {
     return null;
   }

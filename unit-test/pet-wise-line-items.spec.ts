@@ -1,0 +1,82 @@
+import { expect, test } from '@playwright/test';
+import { parsePetLineItemGroups } from '@test-helpers/pet-wise-line-items';
+
+test('filters line items with non-positive or non-finite allowed amounts', () => {
+    const groups = parsePetLineItemGroups(
+        [
+            {
+                pet_name: 'Boba',
+                source_file: 'invoice.pdf',
+                line_item_count: 6,
+                service_dates: [
+                    {
+                        service_date: '03/17/2025',
+                        clinic_name: 'Test Clinic',
+                        clinic_address: '100 Main St, Austin, Texas 78701',
+                        line_items: [
+                            { description: 'Valid amount', quantity: '1', allowed: '12.50' },
+                            { description: 'Null amount', quantity: '1', allowed: null },
+                            { description: 'NaN amount', quantity: '1', allowed: 'NaN' },
+                            { description: 'Zero amount', quantity: '1', allowed: '0.00' },
+                            { description: 'Negative amount', quantity: '1', allowed: '-2.00' },
+                            { description: 'Numeric NaN amount', quantity: '1', allowed: Number.NaN }
+                        ]
+                    }
+                ]
+            }
+        ],
+        'test data'
+    );
+
+    expect(groups[0].serviceDates[0].lineItems).toEqual([
+        { description: 'Valid amount', quantity: '1', allowed: '12.50' }
+    ]);
+});
+
+test('fails clearly when no line items have a positive finite allowed amount', () => {
+    expect(() => parsePetLineItemGroups(
+        [
+            {
+                pet_name: 'Boba',
+                source_file: 'invoice.pdf',
+                line_item_count: 1,
+                service_dates: [
+                    {
+                        service_date: '03/17/2025',
+                        clinic_name: 'Test Clinic',
+                        clinic_address: '100 Main St, Austin, Texas 78701',
+                        line_items: [
+                            { description: 'Invalid amount', quantity: '1', allowed: 0 }
+                        ]
+                    }
+                ]
+            }
+        ],
+        'test data'
+    )).toThrow('does not contain any line items with a finite, positive allowed amount');
+});
+
+test('accepts a pet-wise service date without a clinic address', () => {
+    const groups = parsePetLineItemGroups(
+        [
+            {
+                pet_name: 'Christmas',
+                source_file: 'invoice.pdf',
+                line_item_count: 1,
+                service_dates: [
+                    {
+                        service_date: '12/18/2026',
+                        clinic_name: 'Oradell Animal Hospital',
+                        clinic_address: null,
+                        line_items: [
+                            { description: 'Consult', quantity: '1', allowed: '270.00' }
+                        ]
+                    }
+                ]
+            }
+        ],
+        'test data'
+    );
+
+    expect(groups[0].serviceDates[0].clinicAddress).toBe('');
+});

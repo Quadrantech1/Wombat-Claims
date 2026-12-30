@@ -13,13 +13,7 @@ export class ClaimAttachmentDownloadScreen extends BasePage {
         }
 
         const documentName = `${claimId}-additional-claim-info.pdf`;
-        const runDirectory = path.resolve(
-            'download',
-            'claim-attachments',
-            'notebook-cpu-runs',
-            `${claimId}-additional-claim-info`
-        );
-        const inputsDirectory = path.join(runDirectory, 'inputs');
+        const inputsDirectory = path.resolve('notebook', 'inputs', claimId);
         const documentPath = path.join(inputsDirectory, documentName);
         await fs.mkdir(inputsDirectory, { recursive: true });
         const claimDetailPage = new ClaimDetailScreen(this.page);
@@ -47,8 +41,9 @@ export class ClaimAttachmentDownloadScreen extends BasePage {
             await downloadPdf(
                 this.page,
                 attachmentUrl,
-                path.join('claim-attachments', 'notebook-cpu-runs', `${claimId}-additional-claim-info`, 'inputs'),
-                documentName
+                path.join('inputs', claimId),
+                documentName,
+                'notebook'
             );
             const pdfBytes = await fs.readFile(documentPath);
             if (pdfBytes.subarray(0, 1024).indexOf(Buffer.from('%PDF-')) === -1) {
