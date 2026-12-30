@@ -21,6 +21,7 @@ export class VetSearchPopup extends BasePage {
   stateProvinceSelect = new Select(this.page, "//select[@id='vet-search-state-prov-select']");
  
   runSearchButton = new Button(this.page, "//button[contains(.,'Run Search')]");
+  cancelButton = new Button(this.page, "//button[contains(.,'Cancel')]");
   createNewVetButton = new Button(this.page, "//a[@title='Add New Vet']");
   
   vetsResultTable = new Table(this.page, "//table[@id='vets-table']");
@@ -55,6 +56,7 @@ export class VetSearchPopup extends BasePage {
         throw error;
       }
       logger.warning(`[VetSearchModal.tryPressSelectButton] No vet result appeared; skipping vet selection.`);
+      await this.cancelSearch();
       return false;
     }
 
@@ -69,6 +71,7 @@ export class VetSearchPopup extends BasePage {
         throw error;
       }
       logger.warning(`[VetSearchModal.tryPressSelectButton] Vet details were not populated; skipping vet selection.`);
+      await this.cancelSearch();
       return false;
     }
 
@@ -79,6 +82,11 @@ export class VetSearchPopup extends BasePage {
     );
     logger.info(`[VetSearchModal.tryPressSelectButton] Vet selected successfully`);
     return true;
+  }
+
+  async cancelSearch(): Promise<void> {
+    logger.info(`[VetSearchModal.cancelSearch] Closing vet search without selecting a vet.`);
+    await this.cancelButton.click(timeouts.veryShort);
   }
 
   async pressSelectButtonInRow(row: number): Promise<void> {  
