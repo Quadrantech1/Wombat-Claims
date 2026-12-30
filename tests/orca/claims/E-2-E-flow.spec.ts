@@ -3,6 +3,7 @@ import { config } from '@config/env-config';
 import { expect, test } from '@fixtures/api-fixtures';
 import {
     alignSinglePetGroupWithPolicy,
+    fillMissingClinicDetailsFromMetadata,
     type PetLineItemGroup,
     type PetServiceDate,
     parsePetLineItemGroups
@@ -208,7 +209,7 @@ for (const scenario of scenarios) {
             ).trim();
             extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On');
 
-            const { extractedGroups, inputFilesDirectory } = await test.step(
+            const { extractedGroups, metadataDocuments, inputFilesDirectory } = await test.step(
                 'Download and extract additional claim information',
                 async () => {
                     const documentPath = await orca.claimAttachmentDownloadPage
@@ -219,6 +220,7 @@ for (const scenario of scenarios) {
                     const lineItemsPath = path.join(extraction.workDirectory, 'pet_wise_line_items.json');
                     return {
                         extractedGroups: parsePetLineItemGroups(extraction.petGroups, lineItemsPath),
+                        metadataDocuments: extraction.metadata.documents,
                         inputFilesDirectory: path.dirname(documentPath)
                     };
                 }
@@ -251,9 +253,9 @@ for (const scenario of scenarios) {
             if (policyPets.length !== policyPetsData.length) {
                 throw new Error(`Could not read pet IDs and names for policy ${policyId}.`);
             }
-            const groups = alignSinglePetGroupWithPolicy(
-                extractedGroups,
-                policyPets.map(pet => pet.petName)
+            const groups = fillMissingClinicDetailsFromMetadata(
+                alignSinglePetGroupWithPolicy(extractedGroups, policyPets.map(pet => pet.petName)),
+                metadataDocuments
             );
 
             await test.step(`Verify extracted pets in the policy for the ${petScenario} scenario`, async () => {

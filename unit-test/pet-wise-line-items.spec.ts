@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
     alignSinglePetGroupWithPolicy,
+    fillMissingClinicDetailsFromMetadata,
     parsePetLineItemGroups,
     type PetLineItemGroup
 } from '@test-helpers/pet-wise-line-items';
@@ -140,5 +141,71 @@ test('skips service dates without a valid date and keeps other dated items', () 
     expect(groups[0].serviceDates).toHaveLength(1);
     expect(groups[0].serviceDates[0].lineItems).toEqual([
         { description: 'Dated item', quantity: '1', allowed: '20.00' }
+    ]);
+});
+
+test('fills missing clinic fields from pet-matched metadata without overwriting existing values', () => {
+    const groups = parsePetLineItemGroups(
+        [
+            {
+                pet_name: 'Boba',
+                source_file: 'invoice.pdf',
+                line_item_count: 2,
+                service_dates: [
+                    {
+                        service_date: '03/17/2025',
+                        clinic_name: 'Pet-wise Clinic',
+                        clinic_address: null,
+                        line_items: [
+                            { description: 'Exam', quantity: '1', allowed: '20.00' }
+                        ]
+                    },
+                    {
+                        service_date: '03/18/2025',
+                        clinic_name: null,
+                        clinic_address: null,
+                        line_items: [
+                            { description: 'Lab', quantity: '1', allowed: '30.00' }
+                        ]
+                    }
+                ]
+            }
+        ],
+        'test data'
+    );
+
+    const enriched = fillMissingClinicDetailsFromMetadata(groups, [
+        {
+            source_file: 'other-invoice.pdf',
+            pet_names: ['Boba'],
+            clinic_name: 'Wrong File Clinic',
+            clinic_address: '1 Wrong St, Austin, Texas 78701'
+        },
+        {
+            source_file: 'invoice.pdf',
+            pet_names: ['Another Pet'],
+            clinic_name: 'Other Pet Clinic',
+            clinic_address: '2 Other St, Austin, Texas 78702'
+        },
+        {
+            source_file: 'invoice.pdf',
+            pet_names: ['Boba'],
+            clinic_name: 'Metadata Clinic',
+            clinic_address: '3 Metadata St, Austin, Texas 78703'
+        }
+    ]);
+
+    expect(enriched[0].serviceDates.map(serviceDate => ({
+        clinicName: serviceDate.clinicName,
+        clinicAddress: serviceDate.clinicAddress
+    }))).toEqual([
+        {
+            clinicName: 'Pet-wise Clinic',
+            clinicAddress: '3 Metadata St, Austin, Texas 78703'
+        },
+        {
+            clinicName: 'Metadata Clinic',
+            clinicAddress: '3 Metadata St, Austin, Texas 78703'
+        }
     ]);
 });

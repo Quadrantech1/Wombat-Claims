@@ -43,6 +43,60 @@ function isRecord(value: unknown): value is JsonRecord {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function fillMissingClinicDetailsFromMetadata(
+    groups: PetLineItemGroup[],
+    metadataDocuments: unknown[]
+): PetLineItemGroup[] {
+    return groups.map(group => {
+        const fileMetadata = metadataDocuments.filter(
+            (document): document is JsonRecord =>
+                isRecord(document) && document.source_file === group.sourceFile
+        );
+        const petKey = group.petName.trim().toLowerCase();
+        const petMetadata = fileMetadata.filter(document => {
+            const names = Array.isArray(document.pet_names)
+                ? document.pet_names
+                : typeof document.pet_names === 'string'
+                    ? [document.pet_names]
+                    : [];
+            return names.some(
+                name => typeof name === 'string' && name.trim().toLowerCase() === petKey
+            );
+        });
+        const candidates = petMetadata.length > 0 ? petMetadata : fileMetadata;
+        const metadataClinicName = candidates.find(
+            document => typeof document.clinic_name === 'string' && document.clinic_name.trim()
+        )?.clinic_name;
+        const metadataClinicAddress = candidates.find(
+            document => typeof document.clinic_address === 'string' && document.clinic_address.trim()
+        )?.clinic_address;
+        let filledClinicDetails = false;
+
+        const serviceDates = group.serviceDates.map(serviceDate => {
+            const clinicName = serviceDate.clinicName.trim()
+                ? serviceDate.clinicName
+                : typeof metadataClinicName === 'string'
+                    ? metadataClinicName.trim()
+                    : '';
+            const clinicAddress = serviceDate.clinicAddress.trim()
+                ? serviceDate.clinicAddress
+                : typeof metadataClinicAddress === 'string'
+                    ? metadataClinicAddress.trim()
+                    : '';
+            filledClinicDetails ||= clinicName !== serviceDate.clinicName
+                || clinicAddress !== serviceDate.clinicAddress;
+
+            return { ...serviceDate, clinicName, clinicAddress };
+        });
+
+        if (filledClinicDetails) {
+            logger.info('Filled missing pet-wise clinic details from matching document metadata.');
+        }
+
+        return { ...group, serviceDates };
+    });
+}
+
 function positiveAllowedAmount(value: unknown): string | undefined {
     if (typeof value !== 'string' && typeof value !== 'number') {
         return undefined;
