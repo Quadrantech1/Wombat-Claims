@@ -42,9 +42,11 @@ export class TabsClaimDetailPanel extends BasePage {
     noteTabSection = new ClaimNotesTabPanel(this.page);
     requestTabSection = new RequestTabPanel(this.page);
 
-    async openTab(option: TabClaimOptions): Promise<void> {
+    async openTab(option: TabClaimOptions, waitForNetworkIdle = true): Promise<void> {
         logger.info("[TabsClaimDetailSection>clickTabOption] tab option: " + option);
-        await this.page.waitForLoadState('networkidle', { timeout: timeouts.short });
+        if (waitForNetworkIdle) {
+            await this.page.waitForLoadState('networkidle', { timeout: timeouts.short });
+        }
         await this.loadingSection.loadingSpinnerTableValueIcon.waitWhileControlDisappears();
         await this.page.waitForTimeout(timeouts.polling);
         switch (option) {
@@ -79,7 +81,9 @@ export class TabsClaimDetailPanel extends BasePage {
                 throw new Error(`Tab option not recognized: ${option}`);
         }
         await this.loadingSection.loadingSpinnerTableValueIcon.waitWhileControlDisappears();
-        await this.page.waitForLoadState('networkidle', { timeout: timeouts.default });
+        if (waitForNetworkIdle) {
+            await this.page.waitForLoadState('networkidle', { timeout: timeouts.default });
+        }
     }
 
 }

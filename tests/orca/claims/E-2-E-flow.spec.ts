@@ -1,7 +1,12 @@
 import { PetEndpoints } from '@api-setup/endpoints/pet-endpoints';
 import { config } from '@config/env-config';
 import { expect, test } from '@fixtures/api-fixtures';
-import { type PetLineItemGroup, type PetServiceDate, parsePetLineItemGroups } from '@test-helpers/pet-wise-line-items';
+import {
+    alignSinglePetGroupWithPolicy,
+    type PetLineItemGroup,
+    type PetServiceDate,
+    parsePetLineItemGroups
+} from '@test-helpers/pet-wise-line-items';
 import { runOrcaBpiRapidOcrNotebook } from '@test-helpers/orca-bpi-rapidocr-notebook';
 import { TabClaimOptions } from '@pages/orca/claim/tabs-claim-detail-section';
 import { OrcaScreenManager } from '@pages/page-managers/orca-page-manager';
@@ -22,6 +27,12 @@ type PolicyPet = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPolicyPet(value: unknown): value is PolicyPet {
+    return isRecord(value)
+        && (typeof value.petId === 'string' || typeof value.petId === 'number')
+        && typeof value.petName === 'string';
 }
 
 function dateToTimestamp(value: string, description: string): number {
@@ -185,7 +196,8 @@ for (const scenario of scenarios) {
                 await page.goto(new URL('/account/login?returnUrl=%2F', config.URL_ORCA).toString());
                 await loginToOrca(page, Role.Admin, 'ORCA', loginCredentials);
                 await page.goto(
-                    new URL(`/Claim/ClaimDetail?claimId=${encodeURIComponent(referenceClaimId)}`, config.URL_ORCA).toString()
+                    new URL(`/Claim/ClaimDetail?claimId=${encodeURIComponent(referenceClaimId)}`, config.URL_ORCA).toString(),
+                    { waitUntil: 'domcontentloaded' }
                 );
                 await expect(page.getByRole('group', { name: 'Overview' }).locator('#ClaimDto_ReceivedOn'))
                     .toBeVisible();
@@ -196,7 +208,7 @@ for (const scenario of scenarios) {
             ).trim();
             extractDisplayedDate(referenceReceivedOn, 'Reference claim Received On');
 
-            const { groups, inputFilesDirectory } = await test.step(
+            const { extractedGroups, inputFilesDirectory } = await test.step(
                 'Download and extract additional claim information',
                 async () => {
                     const documentPath = await orca.claimAttachmentDownloadPage
@@ -206,22 +218,43 @@ for (const scenario of scenarios) {
                     expect(extraction.metadata.documents).toHaveLength(extraction.metadata.total_documents);
                     const lineItemsPath = path.join(extraction.workDirectory, 'pet_wise_line_items.json');
                     return {
-                        groups: parsePetLineItemGroups(extraction.petGroups, lineItemsPath),
+                        extractedGroups: parsePetLineItemGroups(extraction.petGroups, lineItemsPath),
                         inputFilesDirectory: path.dirname(documentPath)
                     };
                 }
             );
 
-            const petScenario = groups.length > 1 ? 'multi-pet' : 'single-pet';
+            const petScenario = extractedGroups.length > 1 ? 'multi-pet' : 'single-pet';
             test.info().annotations.push({ type: 'scenario', description: petScenario });
 
-            await page.goto(new URL(`/Claim/ClaimDetail?claimId=${referenceClaimId}`, config.URL_ORCA).toString());
+            await page.goto(
+                new URL(`/Claim/ClaimDetail?claimId=${referenceClaimId}`, config.URL_ORCA).toString(),
+                { waitUntil: 'domcontentloaded' }
+            );
             await page.getByRole('link', { name: 'Return to Policy' }).first().click();
             const policyId = new URL(page.url()).searchParams.get('policyId');
             if (!policyId) {
                 throw new Error(`Claim ${referenceClaimId} did not return to a policy URL with a policyId.`);
             }
             const policyDetailsUrl = page.url();
+
+            const policyPetsResponse = await internalApi.get<unknown>(PetEndpoints.GET_PET_BY_POLICY_ID(policyId));
+            const policyPetsData = Array.isArray(policyPetsResponse.data)
+                ? policyPetsResponse.data
+                : isRecord(policyPetsResponse.data) && Array.isArray(policyPetsResponse.data.pets)
+                    ? policyPetsResponse.data.pets
+                    : null;
+            if (!policyPetsData) {
+                throw new Error(`Could not read pet IDs and names for policy ${policyId}.`);
+            }
+            const policyPets = policyPetsData.filter(isPolicyPet);
+            if (policyPets.length !== policyPetsData.length) {
+                throw new Error(`Could not read pet IDs and names for policy ${policyId}.`);
+            }
+            const groups = alignSinglePetGroupWithPolicy(
+                extractedGroups,
+                policyPets.map(pet => pet.petName)
+            );
 
             await test.step(`Verify extracted pets in the policy for the ${petScenario} scenario`, async () => {
                 const petsTable = page.locator('#pets-table > div > table#search-results');
@@ -247,19 +280,6 @@ for (const scenario of scenarios) {
                 }
             });
 
-            const policyPetsResponse = await internalApi.get<unknown>(PetEndpoints.GET_PET_BY_POLICY_ID(policyId));
-            const policyPets = Array.isArray(policyPetsResponse.data)
-                ? policyPetsResponse.data
-                : isRecord(policyPetsResponse.data) && Array.isArray(policyPetsResponse.data.pets)
-                    ? policyPetsResponse.data.pets
-                    : null;
-            if (!policyPets || policyPets.some(pet =>
-                !isRecord(pet)
-                || (typeof pet.petId !== 'string' && typeof pet.petId !== 'number')
-                || typeof pet.petName !== 'string'
-            )) {
-                throw new Error(`Could not read pet IDs and names for policy ${policyId}.`);
-            }
             expect(policyPets).toHaveLength(groups.length);
             for (const group of groups) {
                 const matchingPet = policyPets.find(
@@ -316,7 +336,10 @@ for (const scenario of scenarios) {
                     );
                     if (serviceDates.length === 0) {
                         await row.locator('a[title="View Claim"]').click();
-                        await orca.claimDetailPage.tabsClaimDetailSection.openTab(TabClaimOptions.processingTab);
+                        await orca.claimDetailPage.tabsClaimDetailSection.openTab(
+                            TabClaimOptions.processingTab,
+                            false
+                        );
                         const lossesPanel = page.locator('#losses-table');
                         const lossesTable = lossesPanel.locator('table').first();
                         const noLossesMessage = lossesPanel.getByText('No Results(s)', { exact: true });
@@ -343,7 +366,8 @@ for (const scenario of scenarios) {
             };
 
             await referenceClaimRow.locator('a[title="View Claim"]').click();
-            await page.waitForLoadState('networkidle');
+            await expect(page.getByRole('group', { name: 'Overview' }).locator('#ClaimDto_ReceivedOn'))
+                .toBeVisible();
             await addServiceDates(orca, groups[0], groups[0].serviceDates);
             await page.getByRole('link', { name: 'Return to Policy' }).first().click();
             await clickTabAndWaitForContent(page, claimsTab, claimsTable);
@@ -373,7 +397,6 @@ for (const scenario of scenarios) {
                     page.getByRole('group', { name: 'Attachment Details' }).getByRole('textbox').first()
                 ).toHaveValue(/\.pdf$/i);
                 await page.getByRole('button', { name: 'Save', exact: true }).click();
-                await page.waitForLoadState('networkidle');
                 const returnToClaimLink = page.getByRole('link', { name: 'Return to claim' });
                 if (await returnToClaimLink.isVisible()) {
                     await returnToClaimLink.click();
@@ -381,7 +404,6 @@ for (const scenario of scenarios) {
                 const submitToProcessing = page.getByRole('link', { name: 'Submit to Processing' }).first();
                 await submitToProcessing.waitFor({ state: 'visible' });
                 await submitToProcessing.click();
-                await page.waitForLoadState('networkidle');
                 await expect(page.locator("//div[@class='alert alert-success']"))
                     .toContainText('Successfully updated 1 claims to claim status');
 

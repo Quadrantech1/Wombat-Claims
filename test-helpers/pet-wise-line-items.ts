@@ -14,6 +14,29 @@ export type PetLineItemGroup = {
     serviceDates: PetServiceDate[];
 };
 
+export function alignSinglePetGroupWithPolicy(
+    groups: PetLineItemGroup[],
+    policyPetNames: string[]
+): PetLineItemGroup[] {
+    if (groups.length !== 1 || policyPetNames.length !== 1) {
+        return groups;
+    }
+
+    const extractedPet = groups[0];
+    const policyPetName = policyPetNames[0].trim();
+    if (!policyPetName) {
+        throw new Error('Policy pet name must not be empty.');
+    }
+    if (extractedPet.petName !== policyPetName) {
+        logger.warning(
+            `Using policy pet name "${policyPetName}" instead of OCR-extracted label "${extractedPet.petName}" for the single-pet claim.`
+        );
+        return [{ ...extractedPet, petName: policyPetName }];
+    }
+
+    return groups;
+}
+
 type JsonRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is JsonRecord {

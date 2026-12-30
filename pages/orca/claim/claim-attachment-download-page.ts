@@ -18,9 +18,10 @@ export class ClaimAttachmentDownloadScreen extends BasePage {
         await fs.mkdir(inputsDirectory, { recursive: true });
         const claimDetailPage = new ClaimDetailScreen(this.page);
         await this.page.goto(
-            new URL(`/Claim/ClaimDetail?claimId=${encodeURIComponent(claimId)}`, config.URL_ORCA).toString()
+            new URL(`/Claim/ClaimDetail?claimId=${encodeURIComponent(claimId)}`, config.URL_ORCA).toString(),
+            { waitUntil: 'domcontentloaded' }
         );
-        await claimDetailPage.tabsClaimDetailSection.openTab(TabClaimOptions.attachmentTab);
+        await claimDetailPage.tabsClaimDetailSection.openTab(TabClaimOptions.attachmentTab, false);
 
         const attachmentPanel = claimDetailPage.tabsClaimDetailSection.attachmentTabSection;
         await attachmentPanel.confirmClaimResultLinkLoaded();

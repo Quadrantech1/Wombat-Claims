@@ -36,14 +36,14 @@ export class AddLossItemsScreen extends BasePage {
 
         const addLossesButton = this.claimTabs.processingTabSection.addLossesButton;
         const urlBeforeProcessingTab = this.page.url();
-        await this.claimTabs.openTab(TabClaimOptions.processingTab);
+        await this.claimTabs.openTab(TabClaimOptions.processingTab, false);
         await this.page.waitForTimeout(3_000);
         if (!await addLossesButton.isDisplayed()) {
             if (this.page.url() !== urlBeforeProcessingTab) {
                 await this.page.goBack({ waitUntil: 'domcontentloaded' });
                 await this.page.waitForTimeout(3_000);
             }
-            await this.claimTabs.openTab(TabClaimOptions.processingTab);
+            await this.claimTabs.openTab(TabClaimOptions.processingTab, false);
             await this.page.waitForTimeout(3_000);
         }
         await addLossesButton.waitForVisible();

@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { parsePetLineItemGroups } from '@test-helpers/pet-wise-line-items';
+import {
+    alignSinglePetGroupWithPolicy,
+    parsePetLineItemGroups,
+    type PetLineItemGroup
+} from '@test-helpers/pet-wise-line-items';
 
 test('filters line items with non-positive or non-finite allowed amounts', () => {
     const groups = parsePetLineItemGroups(
@@ -79,4 +83,26 @@ test('accepts a pet-wise service date without a clinic address', () => {
     );
 
     expect(groups[0].serviceDates[0].clinicAddress).toBe('');
+});
+
+test('uses the policy pet name when OCR mislabels a single-pet invoice', () => {
+    const extractedGroup: PetLineItemGroup = {
+        petName: 'Fecal Analysis',
+        sourceFile: 'invoice.pdf',
+        serviceDates: []
+    };
+
+    expect(alignSinglePetGroupWithPolicy([extractedGroup], ['Boba'])).toEqual([
+        { ...extractedGroup, petName: 'Boba' }
+    ]);
+});
+
+test('does not remap extracted names for multi-pet claims', () => {
+    const extractedGroups: PetLineItemGroup[] = [
+        { petName: 'OCR Pet One', sourceFile: 'invoice.pdf', serviceDates: [] },
+        { petName: 'OCR Pet Two', sourceFile: 'invoice.pdf', serviceDates: [] }
+    ];
+
+    expect(alignSinglePetGroupWithPolicy(extractedGroups, ['Policy Pet One', 'Policy Pet Two']))
+        .toBe(extractedGroups);
 });
