@@ -8,6 +8,7 @@ import { LossDetailApprovedTableData } from '@data/orca/loss-detail-approved-tab
 import { BasePage } from '@pages/base-page';
 import { expect } from '@playwright/test';
 import { logger } from '@utils/logger-util';
+import { timeouts } from '@utils/timeouts-util';
 import { AlertPanel } from '../common-section/alert-section';
 import { LoadingPanel } from '../common-section/loading-section';
 import { AddNewVetPopup } from './add-new-vet-modal';
